@@ -462,14 +462,31 @@ class DataProposal:
         else:
             print(f"Overview plotting not implemented for scan type '{scan_type}'.")
 
+    def _latest_scan_id(self, scan_id: str | int, kind: str) -> str | None:
+        """Most recent scan ID <= scan_id that has a file of the given kind in the registry, or None if none."""
+        target = int(scan_id)
+        candidates = [
+            int(sid)
+            for sid, k in filter(None, map(_split_scan_stem, self._registry))
+            if k == kind and int(sid) <= target
+        ]
+        return f"{max(candidates):04d}" if candidates else None
+
     def _plot_calibration(self, scan_id: str | int, kind: str, plot_func) -> None:
-        """Load the calibration file of the given kind for a scan and hand it to the plotting function."""
-        try:
-            data = self._load(scan_id, kind=kind)
-        except FileNotFoundError:
-            print(f"{kind.replace('_', ' ').capitalize()} not found for scan {_format_scan_id(scan_id)}.")
+        """
+        Plot the most recent calibration of the given kind measured at or before the scan, i.e. the calibration
+        that was in effect for it. Falls back to an earlier scan's calibration if the scan has none of its own.
+        """
+        requested = f"{int(scan_id):04d}"
+        label = kind.replace("_", " ")
+        calib_id = self._latest_scan_id(requested, kind)
+        if calib_id is None:
+            print(f"No {label} found at or before scan {requested}.")
             return
-        plot_func(data, title=f"{kind.replace('_', ' ')} {_format_scan_id(scan_id)}")
+        if calib_id != requested:
+            print(f"No {label} for scan {requested}, using the most recent one from scan {calib_id}.")
+        title = f"{label} {calib_id}"
+        plot_func(self._load(calib_id, kind=kind), title=title)
 
     def plot_fluence_calibration(self, scan_id: str | int) -> None:
         """

@@ -1,6 +1,6 @@
 [project]
 name = "trmoke_analysis"
-version = "1.3.0"
+version = "1.3.1"
 description = "trMOKE analysis tools"
 readme = "README.md"
 license-files = ["LICENSE"]

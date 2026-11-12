@@ -1754,7 +1754,6 @@ version = "1.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "astropy" },
-    { name = "ipykernel" },
     { name = "matplotlib" },
     { name = "netcdf4" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -1772,7 +1771,6 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "astropy", specifier = ">=7.2.0" },
-    { name = "ipykernel", specifier = ">=7.2.0" },
     { name = "matplotlib", specifier = ">=3.10.9" },
     { name = "netcdf4", specifier = ">=1.7.4" },
     { name = "scipy", specifier = ">=1.17.1" },

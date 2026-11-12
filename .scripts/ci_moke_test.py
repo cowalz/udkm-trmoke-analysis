@@ -35,6 +35,11 @@ def main() -> None:
     for kind in ("f", "b", "d"):
         assert proposal.proposal_overview.loc[10, kind] == "✓"
 
+    # Calibration quick plots fall back to the most recent calibration at or before the scan
+    assert proposal._latest_scan_id(10, "field_calibration") == "0010"
+    assert proposal._latest_scan_id("13", "field_calibration") == "0010"
+    assert proposal._latest_scan_id(9, "field_calibration") is None
+
     proposal.spice.seed({"t0": 0})
     proposal.process([16, 17, 18], overwrite=True)
 
