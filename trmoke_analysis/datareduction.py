@@ -56,11 +56,37 @@ SCAN_KINDS = {
     "diode_calibration": ("_diode_calibration", "d"),
 }
 _KIND_BY_POSTFIX = {postfix: kind for kind, (postfix, _) in SCAN_KINDS.items()}
-_KIND_BY_PREFIX = {prefix: kind for kind, (_, prefix) in SCAN_KINDS.items()}
 
 # Loader per kind; everything not listed is a flat Dataset. Diode calibrations (Simple View MOKE) are NetCDF
 # files with one group per detector, which xr.load_dataset silently reads as an empty dataset.
 _KIND_LOADERS = {"diode_calibration": xr.load_datatree}
+
+# Proposals from this year on follow the 2027 file convention and are read by DataProposal; older proposals by
+# LegacyDataProposal. The year is the prefix of the proposal ID (e.g. "2027_01_FeAu_SL").
+CONVENTION_YEAR = 2027
+# First program versions writing the 2027 layout, by version attribute (trMOKE / Simple View MOKE)
+CONVENTION_VERSIONS = {"TRMOKE_version": (3, 0, 0), "version": (2, 0, 0)}
+
+
+def _proposal_year(proposal_id: str) -> int | None:
+    """Year prefix of a proposal ID ("2027_01_FeAu_SL" -> 2027), or None if the ID has none."""
+    match = re.match(r"(\d{4})_", proposal_id)
+    return int(match.group(1)) if match else None
+
+
+def _version_tuple(version) -> tuple[int, ...]:
+    """Comparable version: "3.0.0" -> (3, 0, 0); placeholders like "2.x" -> (2,)."""
+    return tuple(int(part) for part in re.findall(r"\d+", str(version)))
+
+
+def transpose_detector_data(dataset: xr.Dataset) -> xr.Dataset:
+    """
+    Bring detector_data of a 2027+ raw scan from the file layout (frames, detector) into the (detector, frames)
+    order the recipes expect. Datasets without detector_data (e.g. calibrations) are returned unchanged.
+    """
+    if "detector_data" in dataset:
+        dataset["detector_data"] = dataset.detector_data.transpose("detector", ...)
+    return dataset
 
 
 def _format_scan_id(scan_id: str | int) -> str:
@@ -84,6 +110,9 @@ def _split_scan_stem(stem: str) -> tuple[str, str] | None:
 
 
 class LegacyDataProposal:
+    # File kinds of this proposal layout (see SCAN_KINDS)
+    scan_kinds = SCAN_KINDS
+
     def __init__(
         self,
         proposal_id: str,
@@ -111,6 +140,7 @@ class LegacyDataProposal:
         overwrite : bool, optional
             If True, re-copy data from server even if it exists locally (default False)
         """
+        self._check_proposal_year(proposal_id)
         self.proposal_overview = None
         self._registry = None
 
@@ -169,6 +199,15 @@ class LegacyDataProposal:
 
         # Build recipe dictionary: how should scans be processed
         self.recipe_dict = RECIPE_DICT
+
+    @staticmethod
+    def _check_proposal_year(proposal_id: str) -> None:
+        """Proposals from CONVENTION_YEAR on follow the new file convention and must be opened with DataProposal."""
+        year = _proposal_year(proposal_id)
+        if year is not None and year >= CONVENTION_YEAR:
+            raise ValueError(
+                f"Proposal '{proposal_id}' follows the {CONVENTION_YEAR} file convention: open it with DataProposal."
+            )
 
     # string and html based class representation for jupyter notebooks
 
@@ -311,7 +350,7 @@ class LegacyDataProposal:
                         notes_list.append("Unknown")
 
             row = {"scan_id": int(scan_id)}
-            for kind, (_, prefix) in SCAN_KINDS.items():
+            for kind, (_, prefix) in self.scan_kinds.items():
                 if kind != "raw":
                     row[prefix] = "✓" if _scan_stem(scan_id, kind) in all_nc else ""
             row.update(
@@ -347,8 +386,8 @@ class LegacyDataProposal:
             The loaded dataset for the specified scan and kind. Diode calibrations are returned as a DataTree
             with one child group per detector (e.g. tree["detector_2"].to_dataset()).
         """
-        if kind not in SCAN_KINDS:
-            raise ValueError(f"Invalid kind: {kind}. Must be one of {', '.join(repr(k) for k in SCAN_KINDS)}.")
+        if kind not in self.scan_kinds:
+            raise ValueError(f"Invalid kind: {kind}. Must be one of {', '.join(repr(k) for k in self.scan_kinds)}.")
 
         filename = f"{_scan_stem(scan_id, kind)}.nc"
         file_path = os.path.join(self.local_path, filename)
@@ -527,6 +566,98 @@ class LegacyDataProposal:
         self._plot_calibration(scan_id, "diode_calibration", plotting.plot_diode_calibration)
 
 
+class DataProposal(LegacyDataProposal):
+    """
+    Proposal following the 2027 file convention (proposals from CONVENTION_YEAR on). Every NNNN.nc is a raw scan,
+    calibrations included, typed by its scan_parameter; prop.data offers only rNNNN and pNNNN. Raw detector_data is
+    transposed to (detector, frames) on load, so the recipes work unchanged. Diode calibrations are flat datasets
+    of one detector each.
+    """
+
+    scan_kinds = {kind: SCAN_KINDS[kind] for kind in ("raw", "processed")}
+
+    @staticmethod
+    def _check_proposal_year(proposal_id: str) -> None:
+        """Proposals before CONVENTION_YEAR (or without a year prefix) must be opened with LegacyDataProposal."""
+        year = _proposal_year(proposal_id)
+        if year is None or year < CONVENTION_YEAR:
+            raise ValueError(
+                f"Proposal '{proposal_id}' is not a {CONVENTION_YEAR}+ proposal (year prefix of the ID): "
+                "open it with LegacyDataProposal."
+            )
+
+    def _sync_from_server(self, overwrite: bool = False) -> None:
+        super()._sync_from_server(overwrite=overwrite)
+        self._check_convention()
+
+    def _check_convention(self) -> None:
+        """Refuse suffix-style calibration files and files written by a program version older than the convention."""
+        for filename in sorted(os.listdir(self.local_path)):
+            if re.fullmatch(r"\d{4}_\w+_calibration\.nc", filename):
+                raise ValueError(
+                    f"{filename}: suffix-style calibration file in a {CONVENTION_YEAR}+ proposal "
+                    "(calibrations are plain NNNN.nc scans). Is this a proposal for LegacyDataProposal?"
+                )
+            if re.fullmatch(r"\d{4}\.nc", filename):
+                with xr.open_dataset(os.path.join(self.local_path, filename)) as data:
+                    attrs = data.attrs
+                for attr, first in CONVENTION_VERSIONS.items():
+                    if attr in attrs and _version_tuple(attrs[attr]) < first:
+                        raise ValueError(
+                            f"{filename}: {attr} {attrs[attr]} predates the {CONVENTION_YEAR} file convention "
+                            f"(needs {'.'.join(map(str, first))} or later)."
+                        )
+
+    def _load(self, scan_id: str | int, kind: str = "raw"):
+        data = super()._load(scan_id, kind=kind)
+        return transpose_detector_data(data) if kind == "raw" else data
+
+    def calibration_in_effect(self, scan_id: str | int, calib_type: str) -> list[str]:
+        """
+        Scan IDs of the calibrations of a type in effect for a scan: the newest calibration scan with a smaller
+        number, for diode calibrations the newest one per detector (sorted by detector).
+
+        Parameters
+        ----------
+        scan_id : str or int
+            Scan the calibration is looked up for (e.g., "0034" or 34)
+        calib_type : str
+            scan_parameter of the calibration, e.g. "field_calibration", "fluence_calibration", "diode_calibration"
+        """
+        target = int(scan_id)
+        types = self.proposal_overview["scan_parameter"]
+        earlier = sorted(number for number, kind in types.items() if kind == calib_type and number < target)
+        if calib_type != "diode_calibration":
+            return [f"{earlier[-1]:04d}"] if earlier else []
+        newest = {}
+        for number in earlier:  # ascending, so a re-measured detector replaces its earlier calibration
+            with xr.open_dataset(os.path.join(self.local_path, f"{number:04d}.nc")) as data:
+                newest[int(data.attrs["detector"])] = number
+        return [f"{newest[detector]:04d}" for detector in sorted(newest)]
+
+    def _plot_calibration(self, scan_id: str | int, kind: str, plot_func) -> None:
+        """
+        Plot the calibration of the given kind in effect for a scan (see calibration_in_effect). A scan that is
+        itself a calibration of this kind is plotted on its own. Diode calibrations of all detectors share a figure.
+        """
+        requested = f"{int(scan_id):04d}"
+        label = kind.replace("_", " ")
+        if self.proposal_overview["scan_parameter"].get(int(scan_id)) == kind:
+            calib_ids = [requested]
+        else:
+            calib_ids = self.calibration_in_effect(requested, kind)
+            if not calib_ids:
+                print(f"No {label} found before scan {requested}.")
+                return
+            print(f"{label} in effect for scan {requested}: scan {', '.join(calib_ids)}.")
+        if kind == "diode_calibration":
+            datasets = [self._load(calib_id) for calib_id in calib_ids]
+            data = xr.DataTree.from_dict({f"detector_{ds.attrs['detector']}": ds for ds in datasets})
+        else:
+            data = self._load(calib_ids[0])
+        plot_func(data, title=f"{label} {', '.join(calib_ids)}")
+
+
 class ScanAccessor:
     """
     Helper class to access scans as attributes of the proposal, e.g. prop.data.r0001 for raw data
@@ -536,9 +667,8 @@ class ScanAccessor:
     def __init__(self, proposal):
         self._proposal = proposal
 
-    @staticmethod
-    def _usage() -> str:
-        return ", ".join(f"{prefix}0001={kind}" for kind, (_, prefix) in SCAN_KINDS.items())
+    def _usage(self) -> str:
+        return ", ".join(f"{prefix}0001={kind}" for kind, (_, prefix) in self._proposal.scan_kinds.items())
 
     def __getattr__(self, name: str):
         """
@@ -546,7 +676,7 @@ class ScanAccessor:
         e.g. r0001 (raw), p0001 (processed), f0001 (fluence calibration), b0001 (field calibration),
         d0001 (diode calibration).
         """
-        kind = _KIND_BY_PREFIX.get(name[:1])
+        kind = {prefix: kind for kind, (_, prefix) in self._proposal.scan_kinds.items()}.get(name[:1])
         scan_id = name[1:]
         if kind is None or not scan_id.isdigit():
             raise AttributeError(f"Invalid accessor '{name}'. Use <prefix><scan number>: {self._usage()}.")

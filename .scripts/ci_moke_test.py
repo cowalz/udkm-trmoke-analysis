@@ -1,9 +1,12 @@
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROPOSAL_ID = "2026_04_PtCo_SL"
+PROPOSAL_ID_2027 = "2027_01_PtCo_SL"
 RAW_DATA_PATH = REPO_ROOT / "Examples" / "Remote" / "Data"
 SPICE_PATH = REPO_ROOT / "Examples" / "Remote" / "Spice"
 
@@ -59,7 +62,109 @@ def main() -> None:
     assert proposal.data.p0018.attrs["rotation_magnet"] == 1
     assert proposal.data.p0017.attrs["rotation_magnet"] == 0
 
+    test_2027_proposal(proposal)
+
     print("CI moke test completed successfully.")
+
+
+def test_2027_proposal(legacy) -> None:
+    """The 2027 file convention: calibrations are plain scans, detector_data is frames-first on disk."""
+    import matplotlib
+    import numpy as np
+    import xarray as xr
+
+    from trmoke_analysis.datareduction import DataProposal, LegacyDataProposal
+    from trmoke_analysis.recipes.hysteresis import process_hysteresis
+    from trmoke_analysis.recipes.moke_pp import process_moke_pp
+
+    matplotlib.use("Agg")  # the calibration quick plots run without a display
+
+    proposal = DataProposal(PROPOSAL_ID_2027, str(RAW_DATA_PATH), spice_path=str(SPICE_PATH), overwrite=True)
+
+    # Every NNNN.nc is a raw scan typed by scan_parameter; only the r/p accessors remain
+    assert "p" in proposal.proposal_overview.columns
+    assert not {"f", "b", "d"} & set(proposal.proposal_overview.columns)
+    assert list(proposal.proposal_overview.scan_parameter) == [
+        "field_calibration",
+        "fluence_calibration",
+        "diode_calibration",
+        "diode_calibration",
+        "hysteresis",
+        "diode_calibration",
+        "delay",
+    ]
+    assert dir(proposal.data) == [f"r{n:04d}" for n in range(7)]
+    for name in ("f0000", "b0000", "d0002"):
+        assert not hasattr(proposal.data, name)
+
+    # Frames-first on disk, (detector, frames) after loading as the recipes expect
+    on_disk = xr.load_dataset(RAW_DATA_PATH / PROPOSAL_ID_2027 / "0006.nc")
+    assert on_disk.detector_data.dims == ("frames", "detector")
+    assert proposal.data.r0006.detector_data.dims == ("detector", "frames")
+
+    # Calibration in effect for scan N: the newest one with a number < N, diode calibrations per detector
+    assert proposal.calibration_in_effect(0, "field_calibration") == []
+    assert proposal.calibration_in_effect(1, "field_calibration") == ["0000"]
+    assert proposal.calibration_in_effect(1, "fluence_calibration") == []
+    assert proposal.calibration_in_effect(6, "fluence_calibration") == ["0001"]
+    assert proposal.calibration_in_effect(3, "diode_calibration") == ["0002"]
+    assert proposal.calibration_in_effect(5, "diode_calibration") == ["0002", "0003"]
+    assert proposal.calibration_in_effect(6, "diode_calibration") == ["0005", "0003"]  # detector 1 re-measured
+    for scan in (0, 4, 5, 6):
+        proposal.plot_field_calibration(scan)
+        proposal.plot_fluence_calibration(scan)
+        proposal.plot_diode_calibration(scan)
+
+    # Calibrations are processed like any other scan
+    proposal.spice.seed({"t0": 0})
+    proposal.process(list(range(7)), overwrite=True)
+    assert dir(proposal.data) == sorted([f"r{n:04d}" for n in range(7)] + [f"p{n:04d}" for n in range(7)])
+    xr.testing.assert_identical(proposal.data.p0000, proposal.data.r0000)  # pass-through
+    diode = proposal.data.r0002
+    for key in ("fit_m", "fit_b", "fit_m_err", "fit_b_err", "fit_r_squared", "fit_chi2_red", "fit_n"):
+        assert np.isclose(proposal.data.p0002.attrs[key], diode.attrs[key], rtol=1e-12), key
+
+    # The transposed scans process exactly like their legacy (detector, frames) originals
+    xr.testing.assert_allclose(
+        proposal.data.p0004.drop_attrs(), process_hysteresis(legacy.data.r0016, {"t0": 0.0}).drop_attrs()
+    )
+    raw = legacy.data.r0018
+    raw = raw.isel(frames=raw.loop.values < 2)
+    raw = raw.assign_coords(frames=np.arange(raw.sizes["frames"]))
+    xr.testing.assert_allclose(proposal.data.p0006.drop_attrs(), process_moke_pp(raw, {"t0": 0.0}).drop_attrs())
+
+    # Opening a proposal with the wrong class names the right one
+    for cls, proposal_id, right in (
+        (LegacyDataProposal, PROPOSAL_ID_2027, "DataProposal"),
+        (DataProposal, PROPOSAL_ID, "LegacyDataProposal"),
+    ):
+        try:
+            cls(proposal_id, str(RAW_DATA_PATH))
+        except ValueError as error:
+            assert f"open it with {right}." in str(error), error
+        else:
+            raise AssertionError(f"{cls.__name__} opened {proposal_id}")
+
+    # A 2027+ proposal must not contain suffix-style calibrations or files of an older program version
+    legacy_folder = RAW_DATA_PATH / PROPOSAL_ID
+    for proposal_id, files, message in (
+        ("2027_02_Suffix", {"0000.nc": "0000.nc", "0000_field_calibration.nc": "0001.nc"}, "suffix-style"),
+        ("2027_03_OldVersion", {"0000.nc": legacy_folder / "0016.nc"}, "TRMOKE_version 2.2.1"),
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, proposal_id))
+            for target, source in files.items():
+                source = Path(source) if os.path.isabs(source) else RAW_DATA_PATH / PROPOSAL_ID_2027 / source
+                shutil.copy(source, os.path.join(tmp, proposal_id, target))
+            os.chdir(tmp)  # the local cache is created in the working directory
+            try:
+                DataProposal(proposal_id, tmp)
+            except ValueError as error:
+                assert message in str(error), error
+            else:
+                raise AssertionError(f"DataProposal opened {proposal_id}")
+            finally:
+                os.chdir(REPO_ROOT)
 
 
 if __name__ == "__main__":
