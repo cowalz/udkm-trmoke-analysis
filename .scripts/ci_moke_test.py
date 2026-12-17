@@ -93,7 +93,8 @@ def test_2027_proposal(legacy) -> None:
         "diode_calibration",
         "delay",
     ]
-    assert dir(proposal.data) == [f"r{n:04d}" for n in range(7)]
+    assert [name for name in dir(proposal.data) if name[0] == "r"] == [f"r{n:04d}" for n in range(7)]
+    assert {name[0] for name in dir(proposal.data)} <= {"r", "p"}  # processed files of earlier local runs
     for name in ("f0000", "b0000", "d0002"):
         assert not hasattr(proposal.data, name)
 
@@ -118,7 +119,7 @@ def test_2027_proposal(legacy) -> None:
     # Calibrations are processed like any other scan
     proposal.spice.seed({"t0": 0})
     proposal.process(list(range(7)), overwrite=True)
-    assert dir(proposal.data) == sorted([f"r{n:04d}" for n in range(7)] + [f"p{n:04d}" for n in range(7)])
+    assert [name for name in dir(proposal.data) if name[0] == "p"] == [f"p{n:04d}" for n in range(7)]
     xr.testing.assert_identical(proposal.data.p0000, proposal.data.r0000)  # pass-through
     diode = proposal.data.r0002
     for key in ("fit_m", "fit_b", "fit_m_err", "fit_b_err", "fit_r_squared", "fit_chi2_red", "fit_n"):
