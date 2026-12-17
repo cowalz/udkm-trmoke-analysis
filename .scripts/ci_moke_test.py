@@ -12,10 +12,10 @@ def main() -> None:
     os.chdir(REPO_ROOT)
     sys.path.insert(0, str(REPO_ROOT))
 
-    from trmoke_analysis.datareduction import DataProposal
+    from trmoke_analysis.datareduction import LegacyDataProposal
 
     # Notebook flow without the plotting cells.
-    proposal = DataProposal(
+    proposal = LegacyDataProposal(
         PROPOSAL_ID,
         str(RAW_DATA_PATH),
         spice_path=str(SPICE_PATH),

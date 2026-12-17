@@ -78,7 +78,7 @@ def _split_scan_stem(stem: str) -> tuple[str, str] | None:
     return match.group(1), _KIND_BY_POSTFIX[match.group(2)]
 
 
-class DataProposal:
+class LegacyDataProposal:
     def __init__(
         self,
         proposal_id: str,
@@ -88,7 +88,7 @@ class DataProposal:
         overwrite: bool = False,
     ):
         """
-        Initialize DataProposal with proposal ID and path. Check first if the complete data is available locally
+        Initialize LegacyDataProposal with proposal ID and path. Check first if the complete data is available locally
         (where the python script is running), otherwise read from the server and copy to local folder.
         If overwrite is True, it will re-copy the data even if it already exists locally.
 
@@ -171,7 +171,7 @@ class DataProposal:
         return self.proposal_overview.__repr__()
 
     def _repr_html_(self):
-        header = f"<h4>DataProposal: {self.proposal_id}</h4>"
+        header = f"<h4>{type(self).__name__}: {self.proposal_id}</h4>"
         return header + self.proposal_overview.to_html()
 
     def _sync_from_server(self, overwrite: bool = False) -> None:
@@ -574,7 +574,7 @@ class Spice:
     Class to represent a nx5d-like "spice" for data reduction, e.g. t0 or sigmaclipping.
     """
 
-    def __init__(self, proposal: DataProposal, server_path: str = None):
+    def __init__(self, proposal: LegacyDataProposal, server_path: str = None):
         scan_numbers = sorted(int(s) for s in proposal._registry if re.match(r"^\d{4}$", s))
         if not scan_numbers:
             raise ValueError("Registry contains no bare scan numbers (e.g. '0001').")
