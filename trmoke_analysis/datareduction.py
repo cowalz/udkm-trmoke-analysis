@@ -14,6 +14,7 @@ from tqdm import tqdm
 from trmoke_analysis import plotting
 
 # Recipes import
+from trmoke_analysis.recipes.calibration import process_diode_calibration, process_passthrough
 from trmoke_analysis.recipes.hysteresis import process_hysteresis
 from trmoke_analysis.recipes.moke_pp import process_moke_pp
 
@@ -35,6 +36,10 @@ RECIPE_DICT = {
     "fluence": process_moke_pp,
     "field": process_moke_pp,
     "hysteresis": process_hysteresis,
+    # Calibrations are plain scans from 2027 on: field and fluence calibrations pass through, diode re-fits
+    "field_calibration": process_passthrough,
+    "fluence_calibration": process_passthrough,
+    "diode_calibration": process_diode_calibration,
     # add more recipes as needed
 }
 
