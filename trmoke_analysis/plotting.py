@@ -250,7 +250,9 @@ def plot_fluence_calibration(dataset: xr.Dataset, title: str | None = None):
     ax[1].axvline(0, color="black", linestyle="--", linewidth=0.8, alpha=0.8)
     ax[1].legend()
 
-    fwhm_x, fwhm_y = attrs["FWHM_x_µm"], attrs["FWHM_y_µm"]
+    # ASCII attribute names from 2027 on, "µm" in older files
+    fwhm_x = attrs["FWHM_x_um"] if "FWHM_x_um" in attrs else attrs["FWHM_x_µm"]
+    fwhm_y = attrs["FWHM_y_um"] if "FWHM_y_um" in attrs else attrs["FWHM_y_µm"]
     title = _calibration_title(attrs, "fluence", title)
     ax[0].set_title(f"{title}\nFWHM {fwhm_x:.0f}×{fwhm_y:.0f} µm, {attrs['repetition_rate']} Hz")
 
