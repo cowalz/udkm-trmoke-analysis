@@ -68,10 +68,10 @@ CONVENTION_YEAR = 2027
 CONVENTION_VERSIONS = {"TRMOKE_version": (3, 0, 0), "version": (2, 0, 0)}
 
 
-def _proposal_year(proposal_id: str) -> int | None:
-    """Year prefix of a proposal ID ("2027_01_FeAu_SL" -> 2027), or None if the ID has none."""
+def _is_new_convention(proposal_id: str) -> bool:
+    """True unless the proposal ID starts with a year before CONVENTION_YEAR ("Test" counts as new)."""
     match = re.match(r"(\d{4})_", proposal_id)
-    return int(match.group(1)) if match else None
+    return not match or int(match.group(1)) >= CONVENTION_YEAR
 
 
 def _version_tuple(version) -> tuple[int, ...]:
@@ -202,9 +202,8 @@ class LegacyDataProposal:
 
     @staticmethod
     def _check_proposal_year(proposal_id: str) -> None:
-        """Proposals from CONVENTION_YEAR on follow the new file convention and must be opened with DataProposal."""
-        year = _proposal_year(proposal_id)
-        if year is not None and year >= CONVENTION_YEAR:
+        """Proposals from CONVENTION_YEAR on (and IDs without a year, e.g. "Test") must be opened with DataProposal."""
+        if _is_new_convention(proposal_id):
             raise ValueError(
                 f"Proposal '{proposal_id}' follows the {CONVENTION_YEAR} file convention: open it with DataProposal."
             )
@@ -568,7 +567,7 @@ class LegacyDataProposal:
 
 class DataProposal(LegacyDataProposal):
     """
-    Proposal following the 2027 file convention (proposals from CONVENTION_YEAR on). Every NNNN.nc is a raw scan,
+    Proposal following the 2027 file convention (from CONVENTION_YEAR on, and "Test"). Every NNNN.nc is a raw scan,
     calibrations included, typed by its scan_parameter; prop.data offers only rNNNN and pNNNN. Raw detector_data is
     transposed to (detector, frames) on load, so the recipes work unchanged. Diode calibrations are flat datasets
     of one detector each.
@@ -578,11 +577,10 @@ class DataProposal(LegacyDataProposal):
 
     @staticmethod
     def _check_proposal_year(proposal_id: str) -> None:
-        """Proposals before CONVENTION_YEAR (or without a year prefix) must be opened with LegacyDataProposal."""
-        year = _proposal_year(proposal_id)
-        if year is None or year < CONVENTION_YEAR:
+        """Proposals before CONVENTION_YEAR must be opened with LegacyDataProposal."""
+        if not _is_new_convention(proposal_id):
             raise ValueError(
-                f"Proposal '{proposal_id}' is not a {CONVENTION_YEAR}+ proposal (year prefix of the ID): "
+                f"Proposal '{proposal_id}' predates the {CONVENTION_YEAR} file convention: "
                 "open it with LegacyDataProposal."
             )
 

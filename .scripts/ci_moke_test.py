@@ -134,9 +134,10 @@ def test_2027_proposal(legacy) -> None:
     raw = raw.assign_coords(frames=np.arange(raw.sizes["frames"]))
     xr.testing.assert_allclose(proposal.data.p0006.drop_attrs(), process_moke_pp(raw, {"t0": 0.0}).drop_attrs())
 
-    # Opening a proposal with the wrong class names the right one
+    # Opening a proposal with the wrong class names the right one; IDs without a year ("Test") are new
     for cls, proposal_id, right in (
         (LegacyDataProposal, PROPOSAL_ID_2027, "DataProposal"),
+        (LegacyDataProposal, "Test", "DataProposal"),
         (DataProposal, PROPOSAL_ID, "LegacyDataProposal"),
     ):
         try:
@@ -146,11 +147,20 @@ def test_2027_proposal(legacy) -> None:
         else:
             raise AssertionError(f"{cls.__name__} opened {proposal_id}")
 
-    # A 2027+ proposal must not contain suffix-style calibrations or files of an older program version
+    # "Test" with new-style files opens with DataProposal
+    with tempfile.TemporaryDirectory() as tmp:
+        shutil.copytree(RAW_DATA_PATH / PROPOSAL_ID_2027, os.path.join(tmp, "Test"))
+        os.chdir(tmp)  # the local cache is created in the working directory
+        try:
+            assert len(DataProposal("Test", tmp).proposal_overview) == 7
+        finally:
+            os.chdir(REPO_ROOT)
+
+    # A new-convention proposal must not contain suffix-style calibrations or files of an older program version
     legacy_folder = RAW_DATA_PATH / PROPOSAL_ID
     for proposal_id, files, message in (
         ("2027_02_Suffix", {"0000.nc": "0000.nc", "0000_field_calibration.nc": "0001.nc"}, "suffix-style"),
-        ("2027_03_OldVersion", {"0000.nc": legacy_folder / "0016.nc"}, "TRMOKE_version 2.2.1"),
+        ("Test", {"0000.nc": legacy_folder / "0016.nc"}, "TRMOKE_version 2.2.1"),  # a Test folder not emptied
     ):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, proposal_id))
