@@ -48,8 +48,9 @@ def process_moke_pp(data: xr.Dataset, spice: dict) -> xr.Dataset:
     diode_signal = np.abs(data_unchop.diode_signal.values - data_chop.diode_signal.values)
 
     # Step 2: Calculate pumped - unpumped for each detector
+    n_detectors = data.sizes["detector"]
     processed_data = {}
-    for det_idx in range(3):
+    for det_idx in range(n_detectors):
         processed_data[f"detector_{det_idx}"] = helpers.calculate_pump_unpump_difference(
             data_unchop, data_chop, det_idx
         )
@@ -73,9 +74,9 @@ def process_moke_pp(data: xr.Dataset, spice: dict) -> xr.Dataset:
         is_down = at_max_field & (chop_field < 0)
 
     # Defaults to 1 so dividing by it falls back to the raw (unnormalized) signal
-    hysteresis_amplitude = np.ones(3)
+    hysteresis_amplitude = np.ones(n_detectors)
     if is_up.any() and is_down.any():
-        for det_idx in range(3):
+        for det_idx in range(n_detectors):
             det_signal = data_chop.detector_data.isel(detector=det_idx).values
             amplitude = np.nanmean(det_signal[is_up]) - np.nanmean(det_signal[is_down])
             if np.isfinite(amplitude):
@@ -84,13 +85,11 @@ def process_moke_pp(data: xr.Dataset, spice: dict) -> xr.Dataset:
         print("Warning: cannot determine hysteresis amplitude, defaulting to 1 (no normalization).")
 
     # Step 3: Organize into xarray with proper structure
-    # Create empty arrays for each detector: [fluence, field, delay, loop]
-    det0_array = np.full((len(fluences), len(fields), len(delays), len(loops)), np.nan)
-    det1_array = np.full((len(fluences), len(fields), len(delays), len(loops)), np.nan)
-    det2_array = np.full((len(fluences), len(fields), len(delays), len(loops)), np.nan)
+    # One array for all detectors: [detector, fluence, field, delay, loop]
+    signal_loopwise = np.full((n_detectors, len(fluences), len(fields), len(delays), len(loops)), np.nan)
 
-    # Fill arrays directly from processed_data
-    for det_idx, det_array in enumerate([det0_array, det1_array, det2_array]):
+    # Fill the array directly from processed_data
+    for det_idx, det_array in enumerate(signal_loopwise):
         for item in processed_data[f"detector_{det_idx}"]:
             # Find indices for each coordinate
             fluence_idx = np.where(fluences == item["fluence"])[0][0]
@@ -99,9 +98,6 @@ def process_moke_pp(data: xr.Dataset, spice: dict) -> xr.Dataset:
             loop_idx = np.where(loops == item["loop"])[0][0]
             # Store signal
             det_array[fluence_idx, field_idx, delay_idx, loop_idx] = item["signal"]
-
-    # Stack detectors into single array: [detector, fluence, field, delay, loop]
-    signal_loopwise = np.stack([det0_array, det1_array, det2_array], axis=0)
 
     # Step 4: Calculate field-up minus field-down
     # signal_loopwise is [detector, fluence, field, delay, loop]
@@ -115,8 +111,8 @@ def process_moke_pp(data: xr.Dataset, spice: dict) -> xr.Dataset:
     n_fields = len(unique_field_mags)
 
     # Create arrays directly in desired order: [detector, fluence, field, delay, loop]
-    signal_sum = np.full((3, len(fluences), n_fields, len(delays), len(loops)), np.nan)
-    signal_diff = np.full((3, len(fluences), n_fields, len(delays), len(loops)), np.nan)
+    signal_sum = np.full((n_detectors, len(fluences), n_fields, len(delays), len(loops)), np.nan)
+    signal_diff = np.full((n_detectors, len(fluences), n_fields, len(delays), len(loops)), np.nan)
 
     for i, field_mag in enumerate(unique_field_mags):
         if rotation_magnet:
