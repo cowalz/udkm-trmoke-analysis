@@ -11,7 +11,12 @@ else:
     import helpers
 
 
-def process_moke_pp(data: xr.Dataset, spice: dict) -> xr.Dataset:
+def process_moke_pp(scan_type: str, data: xr.Dataset, **spice) -> xr.Dataset:
+    """
+    Reduce a delay, fluence or field scan. Called as recipe(scan_type, data, **spice); the parameters
+    (t0, sigma) are read from spice["trmoke"], missing ones fall back to DEFAULT_SPICE.
+    """
+    cfg = helpers.trmoke_spice(spice)
     # Rotation magnet measurements flip the field direction by rotating the magnet by 180°
     # instead of switching the field sign, so the recorded field values are rotation
     # angles (e.g. 0 and 180) rather than signed field values. Detected from the
@@ -134,13 +139,13 @@ def process_moke_pp(data: xr.Dataset, spice: dict) -> xr.Dataset:
             signal_diff[:, :, i, :, :] = up_data - down_data
 
     # Step 5: Shift t0 (from spice)
-    t0 = spice.get("t0", 0)
+    t0 = cfg["t0"]
 
     delays -= t0  # Shift time axis by t0 (0 by default)
 
     # Step 6: Average over loops (last dimension) and apply sigmaclipping if specified in spice
     # signal arrays are [detector, fluence, field, delay, loop]
-    sigma = spice.get("sigma", -1)
+    sigma = cfg["sigma"]
     signal_sum_avg = helpers.average_with_clip(signal_sum, sigma=sigma)  # Result: [detector, fluence, field, delay]
     signal_diff_avg = helpers.average_with_clip(signal_diff, sigma=sigma)  # Result: [detector, fluence, field, delay]
 
@@ -195,7 +200,7 @@ def process_moke_pp(data: xr.Dataset, spice: dict) -> xr.Dataset:
         print("Warning: no delays before t0, skipping pre-t0 offset subtraction.")
 
     # Add spice parameters to dataset attributes for record-keeping
-    for key, value in spice.items():
-        processed_dataset.attrs[f"spice_{key}"] = value
+    for key, value in cfg.items():
+        processed_dataset.attrs[f"spice_{key}"] = int(value) if isinstance(value, bool) else value  # NetCDF has no bool
 
     return processed_dataset

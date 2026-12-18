@@ -9,12 +9,12 @@ import xarray as xr
 WEIGHTED_LINEAR_FIT = "voltage = m * waveplate_angle + b, weighted linear least squares with 1/error^2"
 
 
-def process_passthrough(data: xr.Dataset, spice: dict) -> xr.Dataset:
+def process_passthrough(scan_type: str, data: xr.Dataset, **spice) -> xr.Dataset:
     """Field and fluence calibrations need no reduction: return the data with its attributes."""
     return data
 
 
-def process_diode_calibration(data: xr.Dataset, spice: dict) -> xr.Dataset:
+def process_diode_calibration(scan_type: str, data: xr.Dataset, **spice) -> xr.Dataset:
     """Re-fit a diode calibration (one detector series) with the model named in its fit_model attribute."""
     fit_model = data.attrs.get("fit_model")
     if fit_model != WEIGHTED_LINEAR_FIT:

@@ -469,7 +469,7 @@ class LegacyDataProposal:
                 print(f"""No processing recipe found for scan type '{scan_param}'.
                       Skipping processing for scan {scan_id_str}.""")
                 return
-            processed_data = recipe(data, spice)
+            processed_data = recipe(scan_param, data, trmoke=spice)
             # Save processed data to new NetCDF file
             processed_data.to_netcdf(processed_file_path)
             print(f"Processed data saved to {processed_file_path}.")

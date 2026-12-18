@@ -127,12 +127,17 @@ def test_2027_proposal(legacy) -> None:
 
     # The transposed scans process exactly like their legacy (detector, frames) originals
     xr.testing.assert_allclose(
-        proposal.data.p0004.drop_attrs(), process_hysteresis(legacy.data.r0016, {"t0": 0.0}).drop_attrs()
+        proposal.data.p0004.drop_attrs(),
+        process_hysteresis("hysteresis", legacy.data.r0016, trmoke={"t0": 0.0}).drop_attrs(),
     )
     raw = legacy.data.r0018
     raw = raw.isel(frames=raw.loop.values < 2)
     raw = raw.assign_coords(frames=np.arange(raw.sizes["frames"]))
-    xr.testing.assert_allclose(proposal.data.p0006.drop_attrs(), process_moke_pp(raw, {"t0": 0.0}).drop_attrs())
+    xr.testing.assert_allclose(
+        proposal.data.p0006.drop_attrs(), process_moke_pp("delay", raw, trmoke={"t0": 0.0}).drop_attrs()
+    )
+
+    test_recipes_called_like_nx5d(proposal, legacy)
 
     # Opening a proposal with the wrong class names the right one; IDs without a year ("Test") are new
     for cls, proposal_id, right in (
@@ -176,6 +181,40 @@ def test_2027_proposal(legacy) -> None:
                 raise AssertionError(f"DataProposal opened {proposal_id}")
             finally:
                 os.chdir(REPO_ROOT)
+
+
+def test_recipes_called_like_nx5d(proposal, legacy) -> None:
+    """nx5d calls recipe(scan_type, data, **spice) with one entry per spice type, e.g. trmoke= and recipes=."""
+    import xarray as xr
+
+    from trmoke_analysis import DEFAULT_SPICE
+    from trmoke_analysis.datareduction import RECIPE_DICT
+
+    assert set(DEFAULT_SPICE) == {"t0", "sigma", "drift_correct", "shift_hysteresis", "shift_hysteresis_x"}
+    nx5d_spice = {"trmoke": dict(DEFAULT_SPICE), "recipes": {}}  # other spice types are ignored
+
+    # Same result as the proposal's own processing (which passes trmoke=<flat dict> only)
+    for scan, scan_type in ((4, "hysteresis"), (6, "delay")):
+        raw = getattr(proposal.data, f"r{scan:04d}")
+        cooked = RECIPE_DICT[scan_type](scan_type, raw, **nx5d_spice)
+        xr.testing.assert_allclose(cooked.drop_attrs(), getattr(proposal.data, f"p{scan:04d}").drop_attrs())
+
+    # Parameters come from spice["trmoke"]; missing entries fall back to DEFAULT_SPICE
+    raw = legacy.data.r0016
+    default = RECIPE_DICT["hysteresis"]("hysteresis", raw, trmoke={}, recipes={})
+    full = RECIPE_DICT["hysteresis"]("hysteresis", raw, **nx5d_spice)
+    xr.testing.assert_identical(default.drop_attrs(), full.drop_attrs())  # only the recorded spice_* attrs differ
+    shifted = RECIPE_DICT["hysteresis"]("hysteresis", raw, trmoke={"shift_hysteresis": True})
+    assert shifted.attrs["spice_shift_hysteresis"] and {f"spice_{key}" for key in DEFAULT_SPICE} <= set(shifted.attrs)
+    delayed = RECIPE_DICT["delay"]("delay", proposal.data.r0006, trmoke={"t0": 1.0})
+    assert not (delayed.delay.values == proposal.data.p0006.delay.values).all()
+
+    # Calibrations take the same call
+    xr.testing.assert_identical(
+        RECIPE_DICT["field_calibration"]("field_calibration", proposal.data.r0000, **nx5d_spice), proposal.data.r0000
+    )
+    refit = RECIPE_DICT["diode_calibration"]("diode_calibration", proposal.data.r0002, **nx5d_spice)
+    assert refit.attrs["fit_n"] == proposal.data.r0002.attrs["fit_n"]
 
 
 if __name__ == "__main__":

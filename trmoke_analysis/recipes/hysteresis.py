@@ -12,7 +12,12 @@ else:
     import helpers
 
 
-def process_hysteresis(data: xr.Dataset, spice: dict) -> xr.Dataset:
+def process_hysteresis(scan_type: str, data: xr.Dataset, **spice) -> xr.Dataset:
+    """
+    Reduce a hysteresis scan. Called as recipe(scan_type, data, **spice); the parameters (t0, sigma, drift_correct,
+    shift_hysteresis, shift_hysteresis_x) are read from spice["trmoke"], missing ones fall back to DEFAULT_SPICE.
+    """
+    cfg = helpers.trmoke_spice(spice)
     # Extract parameters
     fluences = np.sort(np.unique(data.fluence.values))
     delays = np.sort(np.unique(data.delay.values))
@@ -55,12 +60,12 @@ def process_hysteresis(data: xr.Dataset, spice: dict) -> xr.Dataset:
     data_chop_up, data_chop_down = remove_incomplete_loops(data_chop_up, data_chop_down)
 
     # Step 3: Apply drift correction if specified in spice
-    if spice.get("drift_correct", False):
+    if cfg["drift_correct"]:
         data_unchop_up, data_unchop_down = drift_correction(data_unchop_up, data_unchop_down)
         data_chop_up, data_chop_down = drift_correction(data_chop_up, data_chop_down)
 
     # Step 4: Apply the averaging and sigmaclipping as specified in spice
-    sigma = spice.get("sigma", -1)
+    sigma = cfg["sigma"]
     data_unchop_up_avg = helpers.average_with_clip(data_unchop_up, sigma=sigma)
     data_unchop_down_avg = helpers.average_with_clip(data_unchop_down, sigma=sigma)
     data_chop_up_avg = helpers.average_with_clip(data_chop_up, sigma=sigma)
@@ -73,8 +78,8 @@ def process_hysteresis(data: xr.Dataset, spice: dict) -> xr.Dataset:
     rotation_magnet = "rotat" in str(data.attrs.get("magnet_type", "")).lower()
     zero_field = 90 if rotation_magnet else 0
 
-    shift_y = spice.get("shift_hysteresis", False)
-    shift_x = spice.get("shift_hysteresis_x", False)
+    shift_y = cfg["shift_hysteresis"]
+    shift_x = cfg["shift_hysteresis_x"]
 
     data_unchop_up_avg, data_unchop_down_avg, y_shift_value_unchop, x_shift_value_unchop = shift_hysteresis(
         data_unchop_up_avg, data_unchop_down_avg, shift_y=shift_y, shift_x=shift_x, center=zero_field
@@ -122,7 +127,7 @@ def process_hysteresis(data: xr.Dataset, spice: dict) -> xr.Dataset:
     ) / 4
 
     # Step 7: Create final xarray Dataset
-    t0 = spice.get("t0", 0)
+    t0 = cfg["t0"]
 
     processed_dataset = xr.Dataset(
         data_vars={
@@ -163,8 +168,8 @@ def process_hysteresis(data: xr.Dataset, spice: dict) -> xr.Dataset:
     processed_dataset.attrs["rotation_magnet"] = int(rotation_magnet)
 
     # Add spice parameters to dataset attributes for record-keeping
-    for key, value in spice.items():
-        processed_dataset.attrs[f"spice_{key}"] = value
+    for key, value in cfg.items():
+        processed_dataset.attrs[f"spice_{key}"] = int(value) if isinstance(value, bool) else value  # NetCDF has no bool
 
     return processed_dataset
 

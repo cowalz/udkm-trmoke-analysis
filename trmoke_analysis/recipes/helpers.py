@@ -7,6 +7,31 @@ import pandas as pd
 import xarray as xr
 from astropy.stats import sigma_clip  # advanced sigmaclipping with axis support
 
+# The one place for default spice values: every parameter the recipes read, with its default (see spice.md).
+DEFAULT_SPICE = {
+    "t0": 0,  # time-zero shift of the delay axis (ps)
+    "sigma": -1,  # sigma clipping while averaging loops, <= 0: no clipping
+    "drift_correct": False,  # hysteresis: remove slow drifts
+    "shift_hysteresis": False,  # hysteresis: shift loops along the magnetization axis
+    "shift_hysteresis_x": False,  # hysteresis: shift loops along the field axis (needs shift_hysteresis)
+}
+
+
+def trmoke_spice(spice: dict) -> dict:
+    """
+    Read the trmoke parameters from the **spice a recipe was called with.
+
+    nx5d calls recipe(scan_type, data, **spice) with one entry per spice type, e.g.
+    {"trmoke": {"t0": 0, ...}, "recipes": {...}}; only the "trmoke" entry is used here, other spice types are
+    ignored. Missing parameters fall back to DEFAULT_SPICE.
+
+    Returns
+    -------
+    dict
+        The effective parameters: DEFAULT_SPICE updated with the passed-in ones.
+    """
+    return {**DEFAULT_SPICE, **(spice.get("trmoke") or {})}
+
 
 def calculate_pump_unpump_difference(
     data_unchop: xr.Dataset, data_chop: xr.Dataset, detector_idx: int = 0
